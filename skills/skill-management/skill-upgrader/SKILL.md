@@ -28,6 +28,7 @@ description: Diagnose and upgrade an existing Claude skill (any SKILL.md, any do
    ```
    `python`이 없으면 `python3` 또는 `py`를 쓴다. `info`는 데이터 폴더 위치, 버전 수, 미해결 실패 수를 알려 준다.
 3. `info` 결과의 `under_plugin_cache`가 true이면, 그 스킬은 플러그인 설치본이라 **플러그인이 업데이트되면 수정이 사라진다.** 고치기 전에 사용자에게 알리고, 원하면 `~/.claude/skills/<이름>/`으로 복사한 개인용 사본을 고치자고 제안한다.
+4. 대상이 skill-upgrader 자신이고 `scripts/upgrader.py`를 고쳤다면, 고친 스크립트가 고장 났을 때 백업·복원도 같이 고장 난다. 그때는 4단계 백업본의 스크립트(`<데이터 폴더>/versions/vNNN_…/scripts/upgrader.py`)로 `restore`를 실행한다.
 
 데이터는 스킬 밖 `~/.claude/skill-upgrader-data/<스킬 이름>/`에 쌓인다 (`versions/`, `failures.json`, `evals/`, `workspace/`). 스킬 폴더 안에는 `CHANGELOG.md`만 추가한다. 백업이 스킬 안에 쌓이면 스킬을 업로드·공유할 때 용량만 커지기 때문이다.
 
@@ -71,6 +72,7 @@ description: Diagnose and upgrade an existing Claude skill (any SKILL.md, any do
   - (가) 사용자에게 질문
   - (나) 웹 조사: 출처와 기준일을 함께 기록
   - (다) 사용자가 준 자료를 `reference/` 파일로 정리
+- 스킬에 **이미 적힌** 사실(명령어, 옵션, 경로, URL)을 공식 문서와 대조하는 일은 빈 곳 채우기가 아니라 진단이다. 공개 문서를 읽기만 하면 되므로 묻지 않고 바로 하고, 리포트에 출처와 조회일을 적는다. 틀린 명령은 실행 단계에서 그대로 실패하기 때문이다.
 
 ### 3단계: 개선안과 승인
 - 바꿀 내용을 항목별로 보여 준다. 각 항목에는 근거를 붙인다.
@@ -99,16 +101,27 @@ python <이 스킬 폴더>/scripts/upgrader.py backup --skill <대상> --label p
 - `evals/evals.json`에 이전 시험이 있으면 같이 돌린다. 이전에 고친 문제가 다시 생기지 않았는지 보는 회귀 시험이다.
 - 시험 문제는 데이터 폴더의 `evals/evals.json`에 skill-creator 형식으로 저장한다. 그래야 다음 업그레이드에서 다시 쓸 수 있다. 형식은 skill-creator의 `references/schemas.md`를 따른다.
 
+**부작용이 있는 동작은 시험에서 실제로 하지 않는다.** 설치, 외부 전송(메일·메시지·업로드), 네트워크 요청, 파일 삭제, 결제 같은 동작이다. 서브에이전트는 사용자 권한으로 실행되므로, 시험이 실제 설치나 전송을 일으키면 되돌릴 수 없다. 대신 실행할 명령을 그대로 적게 하고, 다음 단계에 결과가 필요하면 그럴듯한 결과를 지어내되 `[가정]`으로 표시하게 한다. 읽기 전용 확인(폴더 목록, 파일 읽기)은 실제로 해도 된다.
+
+서브에이전트에게 주는 지시문은 [reference/test-prompts.md](reference/test-prompts.md)의 틀을 쓴다. 시험 지시를 띄우기 전에 이 파일을 읽는다.
+
 **빠른 모드 (기본)**
-1. 시험 문제마다 서브에이전트 두 개를 **같은 턴에** 띄운다.
+1. 시험 문제마다 서브에이전트 두 개를 **같은 턴에** 띄운다(실행 담당 틀).
    - 하나는 4단계 백업본 경로(`versions/vNNN_…`)를 스킬로 쓴다.
    - 다른 하나는 수정된 스킬 폴더를 쓴다.
    - 결과는 `workspace/iteration-<N>/<시험 이름>/old_skill/`과 `new_skill/`에 저장하게 한다.
-2. 비교 담당 서브에이전트를 하나 더 띄운다.
-   - 두 결과를 A와 B로 무작위로 이름 붙이고, 어느 쪽이 새 버전인지 알려 주지 않는다.
+2. 결과를 블라인드로 옮긴다.
+   ```bash
+   python <이 스킬 폴더>/scripts/upgrader.py blind --skill <대상> --iteration <N>
+   ```
+   - 결과를 `blind/<시험 이름>/A/`, `B/`로 무작위로 옮기고, 백업 경로·스킬 경로·`old_skill`/`new_skill`·`vNNN` 같은 흔적을 지운다.
+   - 대응표는 `blind` 폴더 밖의 `blind_map.json`에 저장한다. 채점이 끝날 때까지 비교 담당에게 주지 않는다.
+   - "확인할 줄"이 나오면 읽어 보고, "the old skill"처럼 버전이 드러나는 표현은 손으로 지운다. 실행 담당이 버전에 대한 감상을 적는 경우가 있어서 자동 치환만으로는 다 지워지지 않는다.
+3. 비교 담당 서브에이전트를 하나 더 띄운다(채점 담당 틀). `blind/` 폴더만 알려 주고, 어느 쪽이 새 버전인지는 알려 주지 않는다.
    - skill-creator가 설치돼 있으면 그 폴더의 `agents/comparator.md` 지침대로 채점하게 한다.
    - 없으면 정확성·지시 준수·완성도를 각 5점으로 채점하게 한다.
-3. description을 바꿨다면 실행 조건을 모의 점검한다.
+   - 채점이 끝나면 `blind_map.json`으로 A/B를 old/new로 되돌려 승패를 센다.
+4. description을 바꿨다면 실행 조건을 모의 점검한다(모의 점검 틀).
    - 서브에이전트에게 사용자 요청과 스킬 목록(이름과 description만)을 준다. 목록에는 바꾸기 전 버전, 후 버전, 비슷한 이웃 스킬을 넣는다.
    - 어떤 스킬을 쓰겠는지 고르게 한다.
    - 이 결과는 실제 실행을 그대로 재현한 것이 아니므로, 리포트에 **모의 점검**이라고 밝힌다.

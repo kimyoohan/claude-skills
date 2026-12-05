@@ -13,6 +13,7 @@
   python upgrader.py failure-add     --skill <스킬폴더> --from-json <파일>
   python upgrader.py failure-list    --skill <스킬폴더> [--open]
   python upgrader.py failure-resolve --skill <스킬폴더> --ids 1,2 --version N
+  python upgrader.py blind    --skill <스킬폴더> --iteration N [--force] [--seed S]
 """
 
 import argparse
@@ -20,6 +21,8 @@ import difflib
 import hashlib
 import json
 import os
+import random
+import re
 import shutil
 import sys
 from datetime import datetime
@@ -287,6 +290,78 @@ def cmd_failure_resolve(a):
     print(f"해결 처리: {sorted(hit)}" + (f" / 없는 번호: {missing}" if missing else ""))
 
 
+# ---------- 블라인드 비교 준비 ----------
+
+LEAK_HINTS = re.compile(r"skill-upgrader-data|versions[/\\]|원본|새 버전|이전 버전|\b(old|new)\b", re.IGNORECASE)
+
+
+def scrub_text(text: str, literals: list) -> str:
+    for s in literals:
+        text = text.replace(s, "<skill>")
+    text = re.sub(r"\b(old|new)_skill\b", "skill", text)
+    text = re.sub(r"\bv\d{3}(_\d{8}-\d{6})?\b", "vX", text)
+    return text
+
+
+def cmd_blind(a):
+    """old_skill/new_skill 결과를 A/B로 무작위로 옮기고 버전 흔적을 지운다. 대응표는 blind 폴더 밖에 둔다."""
+    skill = resolve_skill(a.skill)
+    d, data = load_manifest(skill)
+    ws = d / "workspace" / f"iteration-{a.iteration}"
+    if not ws.is_dir():
+        fail(f"시험 폴더가 없습니다: {ws}")
+    out = ws / "blind"
+    if out.exists():
+        if not a.force:
+            fail(f"이미 있습니다: {out} (다시 만들려면 --force)")
+        shutil.rmtree(out)
+    paths = [str(skill)] + [v["path"] for v in data["versions"]] + [str(d)]
+    literals = []
+    for s in paths:
+        for form in (s, s.replace("\\", "/"), s.replace("\\", "\\\\")):
+            if form not in literals:
+                literals.append(form)
+    literals.sort(key=len, reverse=True)
+    rng = random.Random(a.seed)
+    mapping, warnings = {}, []
+    tests = sorted(x for x in ws.iterdir() if x.is_dir() and x.name != "blind")
+    for test in tests:
+        old, new = test / "old_skill", test / "new_skill"
+        if not (old.is_dir() and new.is_dir()):
+            warnings.append(f"{test.name}: old_skill/new_skill 중 하나가 없어 건너뜀")
+            continue
+        pair = [("old", old), ("new", new)]
+        rng.shuffle(pair)
+        mapping[test.name] = {}
+        for letter, (which, src) in zip("AB", pair):
+            mapping[test.name][letter] = which
+            dest = out / test.name / letter
+            for f in sorted(src.rglob("*")):
+                if not f.is_file():
+                    continue
+                target = dest / f.relative_to(src)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    text = scrub_text(f.read_text(encoding="utf-8"), literals)
+                except UnicodeDecodeError:
+                    shutil.copy2(f, target)
+                    continue
+                target.write_text(text, encoding="utf-8")
+                for i, line in enumerate(text.splitlines(), 1):
+                    if LEAK_HINTS.search(line):
+                        warnings.append(f"{target.relative_to(out)}:{i}: {line.strip()[:120]}")
+    if not mapping:
+        fail("옮길 시험 결과가 없습니다. <시험 이름>/old_skill, new_skill 폴더가 있어야 합니다.")
+    (ws / "blind_map.json").write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"블라인드 폴더: {out}")
+    print(f"대응표: {ws / 'blind_map.json'} (채점이 끝날 때까지 비교 담당에게 주지 않는다)")
+    print(f"시험 {len(mapping)}개를 A/B로 옮겼습니다.")
+    if warnings:
+        print("확인할 줄 (버전이 드러나는 표현이면 손으로 지운다):")
+        for w in warnings:
+            print("  " + w)
+
+
 def main():
     ap = argparse.ArgumentParser(description="skill-upgrader 보조 스크립트")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -314,6 +389,10 @@ def main():
     p = add("failure-resolve", cmd_failure_resolve)
     p.add_argument("--ids", required=True)
     p.add_argument("--version", type=int, required=True)
+    p = add("blind", cmd_blind)
+    p.add_argument("--iteration", type=int, required=True)
+    p.add_argument("--force", action="store_true", help="이미 있는 blind 폴더를 지우고 다시 만든다")
+    p.add_argument("--seed", type=int, help="A/B 배정을 재현할 때만 쓴다")
 
     a = ap.parse_args()
     a.fn(a)
