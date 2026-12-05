@@ -1,9 +1,9 @@
 # claude-skills
 
+**한국어** | [English](README.en.md)
+
 Claude Code에서 쓰는 개인 스킬 모음입니다. 한국어로 요청해도 잘 동작하도록 다듬었습니다.
 스킬은 카테고리별 폴더로 정리합니다.
-
-*A collection of Claude Code skills, tuned to work well with Korean requests. Skills are grouped by category.*
 
 ## 카테고리
 
@@ -51,6 +51,6 @@ npx skills add kimyoohan/claude-skills --skill skill-upgrader -g -a claude-code
 
 ## 스킬 추가 규칙
 
-1. 알맞은 카테고리 폴더에 넣습니다. 맞는 카테고리가 없으면 새로 만들고 이 README의 카테고리 목록에 추가합니다.
+1. 알맞은 카테고리 폴더에 넣습니다. 맞는 카테고리가 없으면 새로 만들고 두 README(한국어, 영어)의 카테고리 목록에 모두 추가합니다.
 2. 고칠 때는 skill-upgrader로 진행해 `CHANGELOG.md`를 남깁니다.
 3. 다른 사람의 스킬을 고쳐 올릴 때는 원본 라이선스 파일과 출처를 함께 둡니다.
